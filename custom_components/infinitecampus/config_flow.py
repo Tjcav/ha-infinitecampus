@@ -65,7 +65,7 @@ async def _validate_input(
     portal_login_page: str = DEFAULT_PORTAL_LOGIN_PAGE,
 ) -> None:
     """Validate credentials by loading students."""
-    session = async_create_clientsession(hass)
+    session = async_create_clientsession(hass, auto_cleanup=False)
     client = InfiniteCampusClient(
         session,
         base_url,
@@ -77,7 +77,8 @@ async def _validate_input(
     try:
         await client.async_get_students()
     finally:
-        await session.close()
+        # Detach, not close: the connector is shared with all of Home Assistant.
+        session.detach()
 
 
 class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):

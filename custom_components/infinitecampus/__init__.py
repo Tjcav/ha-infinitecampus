@@ -23,7 +23,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.data.setdefault(DOMAIN, {})
 
     session = async_create_clientsession(hass)
-    entry.async_on_unload(session.close)
     client = InfiniteCampusClient(
         session,
         entry.data[CONF_BASE_URL],
