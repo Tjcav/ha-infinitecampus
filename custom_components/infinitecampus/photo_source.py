@@ -9,10 +9,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from typing import TYPE_CHECKING, Any
 
+import voluptuous as vol
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import selector
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -92,3 +96,70 @@ def source_last_updated(state_value: str | None) -> str | None:
     if not state_value or state_value in ("unknown", "unavailable"):
         return None
     return state_value
+
+
+def photo_fields(
+    hass: HomeAssistant,
+    domain: str,
+    students: Iterable[tuple[str, str, str, str]],
+) -> list[tuple[str, str, str | None]]:
+    """Return (student id, label, own photo entity id) for the options form.
+
+    ``students`` holds (student id, device identifier, fallback name, unique id
+    of the student's own photo entity). Students whose device is disabled are
+    left out. The label is the device name as shown in Home Assistant.
+    """
+    devices = dr.async_get(hass)
+    entities = er.async_get(hass)
+    fields: list[tuple[str, str, str | None]] = []
+    for student_id, identifier, name, photo_unique_id in students:
+        device = devices.async_get_device(identifiers={(domain, identifier)})
+        if device is not None and device.disabled:
+            continue
+        label = (device.name_by_user or device.name) if device else None
+        own = entities.async_get_entity_id(IMAGE_DOMAIN, domain, photo_unique_id)
+        fields.append((student_id, label or name, own))
+    fields.sort(key=lambda field: field[1].casefold())
+    seen: dict[str, int] = {}
+    result: list[tuple[str, str, str | None]] = []
+    for student_id, label, own in fields:
+        seen[label] = seen.get(label, 0) + 1
+        unique = f"{label} ({seen[label]})" if seen[label] > 1 else label
+        result.append((student_id, unique, own))
+    return result
+
+
+def photo_schema(
+    fields: list[tuple[str, str, str | None]], sources: Mapping[str, str]
+) -> vol.Schema:
+    """Return the options form: one image picker per student, labelled by name."""
+    return vol.Schema(
+        {
+            vol.Optional(
+                label, description={"suggested_value": sources.get(student_id)}
+            ): selector.EntitySelector(
+                selector.EntitySelectorConfig(
+                    domain=IMAGE_DOMAIN, exclude_entities=[own] if own else []
+                )
+            )
+            for student_id, label, own in fields
+        }
+    )
+
+
+def photo_sources_from_input(
+    fields: list[tuple[str, str, str | None]],
+    sources: Mapping[str, str],
+    user_input: Mapping[str, Any],
+) -> dict[str, str]:
+    """Merge the submitted form into the stored sources.
+
+    Students not on the form (disabled devices) keep their stored source.
+    """
+    result = dict(sources)
+    for student_id, label, _own in fields:
+        if value := user_input.get(label):
+            result[student_id] = value
+        else:
+            result.pop(student_id, None)
+    return result

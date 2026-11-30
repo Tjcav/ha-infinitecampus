@@ -38,11 +38,8 @@
   "options": {
     "step": {
       "photos": {
-        "title": "Photo source",
-        "description": "Picture for {student}. Leave empty to use this integration's own photo, or pick another image entity to show its picture instead.",
-        "data": {
-          "photo_source": "Photo source"
-        }
+        "title": "Photo sources",
+        "description": "One picture source per student. Leave a field empty to use this integration's own photo, or pick another image entity to show its picture instead. Students whose device is disabled are not listed."
       }
     },
     "abort": {

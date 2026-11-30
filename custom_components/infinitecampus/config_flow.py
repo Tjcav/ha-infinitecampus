@@ -14,7 +14,7 @@ from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import FlowResult
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
-from homeassistant.helpers import entity_registry as er, selector
+from homeassistant.helpers import selector
 
 from .api import InfiniteCampusAuthError, InfiniteCampusClient, InfiniteCampusError
 from .const import (
@@ -24,7 +24,12 @@ from .const import (
     DEFAULT_PORTAL_LOGIN_PAGE,
     DOMAIN,
 )
-from .photo_source import CONF_PHOTO_SOURCE, CONF_PHOTO_SOURCES
+from .photo_source import (
+    CONF_PHOTO_SOURCES,
+    photo_fields,
+    photo_schema,
+    photo_sources_from_input,
+)
 
 
 def _extract_app_name_from_path(path: str) -> str | None:
@@ -239,27 +244,22 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
 def _photo_students(
     hass: HomeAssistant, entry: ConfigEntry
-) -> list[tuple[str, str, str | None]]:
-    """Return (student id, name, own photo entity id) sorted by name."""
+) -> list[tuple[str, str, str, str]]:
+    """Return (student id, device identifier, name, photo unique id) per student."""
     coordinator = hass.data[DOMAIN][entry.entry_id]
-    registry = er.async_get(hass)
-    students = [
+    return [
         (
             str(student.person_id),
+            str(student.person_id),
             student.name,
-            registry.async_get_entity_id("image", DOMAIN, f"{student.person_id}_photo"),
+            f"{student.person_id}_photo",
         )
         for student in coordinator.data.values()
     ]
-    return sorted(students, key=lambda item: item[1])
 
 
 class InfiniteCampusOptionsFlow(config_entries.OptionsFlow):
     """Options: photo source per student."""
-
-    def __init__(self) -> None:
-        self._photo_sources: dict[str, str] | None = None
-        self._photo_index = 0
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
@@ -270,48 +270,24 @@ class InfiniteCampusOptionsFlow(config_entries.OptionsFlow):
     async def async_step_photos(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
-        """Pick the photo source of one student per form."""
+        """Pick the photo source of every student on one form."""
         if self.config_entry.state is not ConfigEntryState.LOADED:
             return self.async_abort(reason="not_loaded")
-        students = _photo_students(self.hass, self.config_entry)
-        if not students:
+        fields = photo_fields(
+            self.hass, DOMAIN, _photo_students(self.hass, self.config_entry)
+        )
+        if not fields:
             return self.async_abort(reason="no_students")
-        if self._photo_sources is None:
-            self._photo_sources = dict(
-                self.config_entry.options.get(CONF_PHOTO_SOURCES, {})
-            )
+        sources = self.config_entry.options.get(CONF_PHOTO_SOURCES, {})
         if user_input is not None:
-            student_id = students[self._photo_index][0]
-            if source := user_input.get(CONF_PHOTO_SOURCE):
-                self._photo_sources[student_id] = source
-            else:
-                self._photo_sources.pop(student_id, None)
-            self._photo_index += 1
-        if self._photo_index >= len(students):
             return self.async_create_entry(
                 data={
                     **self.config_entry.options,
-                    CONF_PHOTO_SOURCES: self._photo_sources,
-                }
-            )
-        student_id, name, own_entity_id = students[self._photo_index]
-        return self.async_show_form(
-            step_id="photos",
-            data_schema=vol.Schema(
-                {
-                    vol.Optional(
-                        CONF_PHOTO_SOURCE,
-                        description={
-                            "suggested_value": self._photo_sources.get(student_id)
-                        },
-                    ): selector.EntitySelector(
-                        selector.EntitySelectorConfig(
-                            domain="image",
-                            exclude_entities=[own_entity_id] if own_entity_id else [],
-                        )
+                    CONF_PHOTO_SOURCES: photo_sources_from_input(
+                        fields, sources, user_input
                     ),
                 }
-            ),
-            description_placeholders={"student": name},
-            last_step=self._photo_index == len(students) - 1,
+            )
+        return self.async_show_form(
+            step_id="photos", data_schema=photo_schema(fields, sources)
         )

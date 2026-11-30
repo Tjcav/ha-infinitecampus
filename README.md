@@ -110,7 +110,7 @@ Day status rules:
 
 Each student's `Photo` entity can show another image entity's picture instead of the portal photo, for example one you maintain yourself.
 
-Settings → Devices & services → Infinite Campus → Configure: one form per student with the field **Photo source**. Leave it empty to keep the portal photo, or pick any `image` entity (for example `image.jane_doe_picture`). The `Photo` entity then serves that entity's picture and follows its changes; the portal photo is not fetched for that student. The `photo_source` attribute of the entity shows the choice. Changing the option reloads the integration.
+Settings → Devices & services → Infinite Campus → Configure: one form with one field per student, labelled with the device name (students whose device is disabled are not listed). Leave a field empty to keep the portal photo, or pick any `image` entity (for example `image.jane_doe_picture`). The `Photo` entity then serves that entity's picture and follows its changes; the portal photo is not fetched for that student. The `photo_source` attribute of the entity shows the choice. Changing the option reloads the integration.
 
 Chains of sources across integrations are followed; a loop (a source that points back to this entity) is ignored with one warning in the log.
 
