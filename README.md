@@ -106,6 +106,14 @@ Day status rules:
 
 `Photo` image entity (one per student): the student's picture from the parent portal (`personPicture.jsp`), checked once a day, so a new school photo comes in automatically. Stays unknown if the portal has no photo. Like every image entity, it is only served to logged-in users or with the entity's rotating access token (`entity_picture` attribute), so it can be used as a template `picture` elsewhere.
 
+## Photo source
+
+Each student's `Photo` entity can show another image entity's picture instead of the portal photo, for example one you maintain yourself.
+
+Settings → Devices & services → Infinite Campus → Configure: one form per student with the field **Photo source**. Leave it empty to keep the portal photo, or pick any `image` entity (for example `image.jane_doe_picture`). The `Photo` entity then serves that entity's picture and follows its changes; the portal photo is not fetched for that student. The `photo_source` attribute of the entity shows the choice. Changing the option reloads the integration.
+
+Chains of sources across integrations are followed; a loop (a source that points back to this entity) is ignored with one warning in the log.
+
 ## School day (this fork)
 
 `School day` binary sensor (one per student): on when today is an instructional day in the student's school calendar (`/campus/api/campus/instructionalDays`). Teacher-only days (professional development, comp days) count as no school. Unavailable when the portal returns no calendar.

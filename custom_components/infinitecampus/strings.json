@@ -34,5 +34,20 @@
       "already_configured": "Account is already configured",
       "reauth_successful": "Re-authentication was successful."
     }
+  },
+  "options": {
+    "step": {
+      "photos": {
+        "title": "Photo source",
+        "description": "Picture for {student}. Leave empty to use this integration's own photo, or pick another image entity to show its picture instead.",
+        "data": {
+          "photo_source": "Photo source"
+        }
+      }
+    },
+    "abort": {
+      "not_loaded": "The integration is not loaded. Try again once it runs.",
+      "no_students": "No students found."
+    }
   }
 }
