@@ -11,7 +11,7 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
@@ -22,6 +22,8 @@ from .api import (
     InfiniteCampusError,
 )
 from .const import DEFAULT_UPDATE_INTERVAL
+from .history import SchoolHistory
+from .portal import collect_account, collect_student
 
 TERM_GRADE_PRIORITY = [
     "Quarter Grade",
@@ -92,6 +94,9 @@ class StudentSnapshot:
     attendance_days: list[dict[str, Any]] = field(default_factory=list)
     instructional_days: list[str] = field(default_factory=list)
     day_events: list[dict[str, Any]] = field(default_factory=list)
+    all_assignments_list: list[dict[str, Any]] = field(default_factory=list)
+    portal_data: dict[str, Any] = field(default_factory=dict)
+    observed_at: str | None = None
 
 
 class InfiniteCampusDataUpdateCoordinator(
@@ -113,6 +118,7 @@ class InfiniteCampusDataUpdateCoordinator(
             update_interval=DEFAULT_UPDATE_INTERVAL,
         )
         self._client = client
+        self.history = SchoolHistory(hass, config_entry.entry_id)
         # person_id -> (fetch date, instructional days, day events); the school calendar changes rarely.
         self._school_calendar_cache: dict[
             int, tuple[date, list[str], list[dict[str, Any]]]
@@ -129,6 +135,7 @@ class InfiniteCampusDataUpdateCoordinator(
             date_str = today.isoformat()
             students = await self._client.async_get_students()
             snapshots: dict[int, StudentSnapshot] = {}
+            account_data = await collect_account(self._client) if students else {}
 
             for student in students:
                 person_id = int(student.get("personID"))
@@ -199,6 +206,14 @@ class InfiniteCampusDataUpdateCoordinator(
                 assignments_list = _normalize_assignments(
                     assignments_payload or [], term_id, course_map
                 )
+                all_assignments_list = _normalize_assignments(
+                    assignments_payload or [], None, course_map
+                )
+                portal_data = await collect_student(
+                    self._client, student,
+                    lambda rows: _normalize_assignments(rows, None, course_map),
+                )
+                portal_data.update(account_data)
                 assignments_by_course = _group_assignments_by_course(assignments_list)
                 assignments_total = len(assignments_list)
                 failed_assignments_list = _filter_failed_assignments(assignments_list)
@@ -265,8 +280,16 @@ class InfiniteCampusDataUpdateCoordinator(
                     attendance_days=attendance_days,
                     instructional_days=instructional_days,
                     day_events=day_events,
+                    all_assignments_list=all_assignments_list,
+                    portal_data=portal_data,
+                    observed_at=dt_util.utcnow().isoformat(),
                 )
 
+            try:
+                await self.history.async_record(snapshots)
+            except (OSError, HomeAssistantError):
+                self.history.available = False
+                _LOGGER.error("Unable to save school history; current portal data is still available")
             return snapshots
         except InfiniteCampusAuthError as err:
             raise ConfigEntryAuthFailed("Invalid authentication") from err
@@ -582,6 +605,11 @@ def _normalize_assignments(
                 "not_graded": item.get("notGraded"),
                 "section_id": section_id,
                 "term_ids": term_ids,
+                "assignment_id": item.get("assignmentID"),
+                "comments": item.get("comments"),
+                "feedback": item.get("feedback"),
+                "score_modified_at": item.get("scoreModifiedDate"),
+                "dropped": item.get("dropped"),
             }
         )
     normalized.sort(key=_assignment_sort_key)

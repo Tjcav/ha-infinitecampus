@@ -1,0 +1,44 @@
+get_message:
+  name: Read portal message
+  description: Open a message from the collected inbox and return plain text. This may mark it read in Campus. No arbitrary URLs are accepted.
+  fields:
+    config_entry_id:
+      name: Config entry ID
+      description: Optional when only one Infinite Campus account is loaded.
+      selector:
+        text:
+    message_id:
+      name: Message ID
+      description: The messageID field of an item in the Portal Inbox sensor.
+      required: true
+      selector:
+        text:
+get_history:
+  name: Get school history
+  description: Query saved observations without contacting Campus. Returns newest-first changes; student filters exclude account-wide messages.
+  fields:
+    config_entry_id:
+      name: Config entry ID
+      description: Optional when only one Infinite Campus account is loaded.
+      selector:
+        text:
+    student_id:
+      name: Student ID
+      description: Optional person ID from the student's School Data History sensor.
+      selector:
+        number:
+          min: 1
+          mode: box
+    since:
+      name: Since
+      description: Optional ISO timestamp with timezone, for example 2026-01-01T00:00:00Z.
+      selector:
+        text:
+    limit:
+      name: Limit
+      default: 100
+      selector:
+        number:
+          min: 1
+          max: 500
+          mode: box
