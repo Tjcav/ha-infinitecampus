@@ -9,13 +9,27 @@
 
 Custom Home Assistant integration for the Infinite Campus parent portal.
 
+This development fork adds portal collections and persistent school-data history
+to [sNNNeaker/ha-infinitecampus](https://github.com/sNNNeaker/ha-infinitecampus).
+See [the data and history guide](docs/school-data.md) for the new sensors,
+query actions, retention, and coverage limits. New endpoint contracts are covered
+by synthetic tests; live district validation is still required before treating
+them as complete portal coverage.
+
 Fork of [sp32087/ha-infinitecampus](https://github.com/sp32087/ha-infinitecampus) (MIT). Credit for the original integration goes to sp32087.
 
 It creates a device for each student and adds sensors for grades, classes, assignments, missing work, failed assignments, and attendance.
 
 ## Install
 
-Infinite Campus is in the HACS community catalog, so you can find it by name; no custom repository is needed.
+**This fork is not the community-catalog release.** For the unreleased development
+version, back up your existing `custom_components/infinitecampus` folder, replace
+its files with this fork's folder, and restart Home Assistant. Preserve the
+integration's existing config entry; do not enter or copy its credentials into
+scripts. Installation is separate from developing this repository.
+
+The instructions below describe the **upstream catalog integration**, which does
+not yet include this fork's changes.
 
 ### Via the Marketplace (Home Assistant 2026.11 and newer)
 

@@ -6,6 +6,7 @@ import asyncio
 import random
 from datetime import datetime, timedelta
 from typing import Any
+from urllib.parse import parse_qs, urljoin, urlsplit
 
 import aiohttp
 from homeassistant.util import dt as dt_util
@@ -21,6 +22,14 @@ class InfiniteCampusAuthError(InfiniteCampusError):
 
 class InfiniteCampusConnectionError(InfiniteCampusError):
     """Connection error."""
+
+
+class InfiniteCampusHTTPError(InfiniteCampusConnectionError):
+    """HTTP failure with a status, without response bodies or account URLs."""
+
+    def __init__(self, status: int) -> None:
+        self.status = status
+        super().__init__(f"Request failed: {status}")
 
 
 class _SessionExpired(Exception):
@@ -148,7 +157,89 @@ class InfiniteCampusClient:
             "/campus/api/portal/assignment/listView",
             params=params,
         )
-        return data if isinstance(data, list) else []
+        if data is None:
+            return []
+        if not isinstance(data, list) or not all(isinstance(item, dict) and "assignmentName" in item for item in data):
+            raise InfiniteCampusConnectionError("Unexpected assignments response")
+        return data
+
+    async def async_get_recent_assignments(self, person_id: int, since: str) -> Any:
+        """Fetch assignments by score modification time, not due date."""
+        return await self._request_json(
+            "GET", "/campus/api/portal/assignment/recentlyScored",
+            params={"personID": str(person_id), "modifiedDate": f"{since}T00:00:00"},
+            optional_endpoint=True,
+        )
+
+    async def async_get_inbox(self) -> Any:
+        """Fetch the account-wide inbox index; do not open message bodies."""
+        return await self._request_json("GET", "/campus/api/portal/process-message", optional_endpoint=True)
+
+    async def async_get_announcements(self) -> Any:
+        """Fetch account-wide portal announcements."""
+        return await self._request_json("GET", "/campus/resources/portal/userNotice", optional_endpoint=True)
+
+    async def async_get_documents(self, person_id: int) -> Any:
+        """Fetch report metadata only; no PDF download or acknowledgement."""
+        return await self._request_json(
+            "GET", "/campus/resources/portal/report/all",
+            params={"personID": str(person_id)},
+            optional_endpoint=True,
+        )
+
+    async def async_get_display_options(self, person_id: int, structure_id: int) -> Any:
+        """Fetch district feature availability for a student's enrollment."""
+        return await self._request_json(
+            "GET", f"/campus/api/portal/displayOptions/{structure_id}",
+            params={"personID": str(person_id)},
+            optional_endpoint=True,
+        )
+
+    def _message_url(self, path: str) -> str:
+        """Never send the authenticated session to another origin or action."""
+        if path.startswith("messageView.xsl"):
+            path = "portal/" + path
+        url = urljoin(self._base_url + "/campus/", path)
+        target, origin = urlsplit(url), urlsplit(self._base_url)
+        if (
+            (target.scheme, target.netloc) != (origin.scheme, origin.netloc)
+            or target.username or target.password or target.fragment
+            or target.path != "/campus/portal/messageView.xsl"
+            or parse_qs(target.query).get("x") != ["messenger.MessengerEngine-getMessageRecipientView"]
+        ):
+            raise InfiniteCampusError("Only this portal's inbox message view is supported")
+        return url
+
+    async def async_get_message(self, path: str) -> str:
+        """Open a known inbox message on explicit request; this may mark it read."""
+        url = self._message_url(path)
+        for attempt in (1, 2):
+            await self.async_ensure_login()
+            try:
+                async with self._semaphore:
+                    async with self._session.get(url, allow_redirects=False) as resp:
+                        if resp.status in (401, 403, 302):
+                            raise _SessionExpired
+                        if resp.status >= 400:
+                            raise InfiniteCampusHTTPError(resp.status)
+                        if "text/html" not in resp.headers.get("Content-Type", ""):
+                            raise InfiniteCampusConnectionError("Unexpected message format")
+                        body = bytearray()
+                        async for chunk in resp.content.iter_chunked(65536):
+                            body.extend(chunk)
+                            if len(body) > 1024 * 1024:
+                                raise InfiniteCampusConnectionError("Message exceeds size limit")
+                        html = body.decode(resp.charset or "utf-8", errors="replace")
+                        if 'type="password"' in html.lower() or "type='password'" in html.lower():
+                            raise _SessionExpired
+                        return html
+            except _SessionExpired:
+                self._last_login = None
+                if attempt == 2:
+                    raise InfiniteCampusAuthError("Authentication required") from None
+            except aiohttp.ClientError as err:
+                raise InfiniteCampusConnectionError("Message request failed") from err
+        raise InfiniteCampusAuthError("Authentication required")
 
     async def async_get_missing_total(self, person_id: int, term_id: int) -> int | None:
         """Fetch missing assignment total for a term."""
@@ -293,9 +384,7 @@ class InfiniteCampusClient:
                     if resp.status == 404:
                         return None
                     if resp.status >= 400:
-                        raise InfiniteCampusConnectionError(
-                            f"Request failed: {resp.status}"
-                        )
+                        raise InfiniteCampusHTTPError(resp.status)
                     content_type = resp.headers.get("Content-Type", "")
                     if "text/html" in content_type:
                         raise _SessionExpired
@@ -310,12 +399,14 @@ class InfiniteCampusClient:
         method: str,
         path: str,
         params: dict[str, str] | None = None,
+        *,
+        optional_endpoint: bool = False,
     ) -> Any:
         """Request JSON; on an auth-looking response log in again and retry once."""
         for attempt in (1, 2):
             await self.async_ensure_login()
             try:
-                result = await self._request_json_once(method, path, params)
+                result = await self._request_json_once(method, path, params, optional_endpoint=optional_endpoint)
             except _SessionExpired:
                 # Cookie no longer valid: force a fresh login before retrying.
                 self._last_login = None
@@ -332,6 +423,8 @@ class InfiniteCampusClient:
         method: str,
         path: str,
         params: dict[str, str] | None,
+        *,
+        optional_endpoint: bool = False,
     ) -> Any:
         url = f"{self._base_url}{path}"
         try:
@@ -339,12 +432,13 @@ class InfiniteCampusClient:
                 async with self._session.request(
                     method, url, params=params, allow_redirects=False
                 ) as resp:
+                    if resp.status == 403 and optional_endpoint:
+                        # Permission to one optional module is not a credential rejection.
+                        raise InfiniteCampusHTTPError(403)
                     if resp.status in (401, 403, 302):
                         raise _SessionExpired
                     if resp.status >= 400:
-                        raise InfiniteCampusConnectionError(
-                            f"Request failed: {resp.status}"
-                        )
+                        raise InfiniteCampusHTTPError(resp.status)
                     content_type = resp.headers.get("Content-Type", "")
                     if "application/json" in content_type:
                         return await resp.json()

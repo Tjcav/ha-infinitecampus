@@ -16,6 +16,7 @@ from .const import (
     PLATFORMS,
 )
 from .coordinator import InfiniteCampusDataUpdateCoordinator
+from .services import async_setup_services
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -32,9 +33,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         entry.data[CONF_PORTAL_LOGIN_PAGE],
     )
     coordinator = InfiniteCampusDataUpdateCoordinator(hass, client, entry)
+    await coordinator.history.async_load()
     await coordinator.async_config_entry_first_refresh()
 
     hass.data[DOMAIN][entry.entry_id] = coordinator
+    async_setup_services(hass)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
@@ -58,4 +61,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
         hass.data[DOMAIN].pop(entry.entry_id, None)
+        if not hass.data[DOMAIN]:
+            hass.services.async_remove(DOMAIN, "get_history")
+            hass.services.async_remove(DOMAIN, "get_message")
     return unload_ok

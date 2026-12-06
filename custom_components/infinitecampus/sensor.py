@@ -65,6 +65,12 @@ SENSOR_DESCRIPTIONS: tuple[StudentSensorDescription, ...] = (
         name="Assignments",
         icon="mdi:clipboard-text",
     ),
+    StudentSensorDescription(key="all_assignments", name="All Assignments", icon="mdi:clipboard-text-clock"),
+    StudentSensorDescription(key="recent_grade_updates", name="Recent Grade Updates", icon="mdi:update"),
+    StudentSensorDescription(key="inbox", name="Portal Inbox", icon="mdi:email"),
+    StudentSensorDescription(key="announcements", name="Portal Announcements", icon="mdi:bullhorn"),
+    StudentSensorDescription(key="documents", name="Portal Documents", icon="mdi:file-document"),
+    StudentSensorDescription(key="school_history", name="School Data History", icon="mdi:history"),
 )
 
 
@@ -102,7 +108,7 @@ class InfiniteCampusStudentSensor(
 
     # The per-day list can exceed the recorder's attribute size limit;
     # the attendance calendar keeps that history instead.
-    _unrecorded_attributes = frozenset({"days"})
+    _unrecorded_attributes = frozenset({"days", "assignments", "courses", "items", "recent_changes", "collection_status", "features"})
 
     def __init__(
         self,
@@ -146,6 +152,15 @@ class InfiniteCampusStudentSensor(
             value = student.failed_assignments_total
         elif key == "assignments":
             value = student.assignments_total
+        elif key == "all_assignments":
+            flags = student.portal_data.get("features", {}).get("items", {})
+            return None if flags.get("assignments") is False else len(student.all_assignments_list)
+        elif key in ("recent_grade_updates", "inbox", "announcements", "documents"):
+            source = student.portal_data.get(key, {})
+            return len(source["items"]) if source.get("status") == "ok" else None
+        elif key == "school_history":
+            history = self.coordinator.history
+            return history.query(student_id=self._person_id)["total_events"] if history.available else None
         return _display_value(value)
 
     @property
@@ -161,6 +176,23 @@ class InfiniteCampusStudentSensor(
         if not student:
             return None
         key = self.entity_description.key
+        if key == "all_assignments":
+            return {
+                "assignments": student.all_assignments_list,
+                "scope": "all_terms_returned_by_portal", "observed_at": student.observed_at,
+                "features": student.portal_data.get("features"),
+            }
+        if key in ("recent_grade_updates", "inbox", "announcements", "documents"):
+            return student.portal_data.get(key, {"status": "unavailable", "items": []})
+        if key == "school_history":
+            history = self.coordinator.history.query(student_id=self._person_id, limit=10)
+            return {
+                "student_id": self._person_id,
+                "recent_changes": history.pop("events"), **history,
+                "collection_status": {
+                    name: source.get("status") for name, source in student.portal_data.items()
+                },
+            }
         if key == "overall_grade":
             courses = {
                 grade.course_name: _course_grade_attributes(grade)
